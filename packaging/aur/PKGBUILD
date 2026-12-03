@@ -1,0 +1,43 @@
+# Maintainer: bigccg <https://github.com/bigccg>
+
+pkgname=project-task-runner
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Run package.json scripts, git and shell commands in terminal tabs with live output"
+arch=('x86_64' 'aarch64')
+url="https://github.com/bigccg/project-task-runner"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
+makedepends=('cargo' 'nodejs' 'npm')
+optdepends=('git: git actions'
+            'foot: terminal used by "Run in terminal" (or set $TERMINAL)')
+# The release profile already uses LTO and strips symbols.
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml \
+    --target "$(rustc -vV | sed -n 's/host: //p')"
+  npm ci --no-audit --no-fund
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 src-tauri/target/release/$pkgname "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 packaging/arch/$pkgname.desktop "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  local icons="$pkgdir/usr/share/icons/hicolor"
+  install -Dm644 src-tauri/icons/32x32.png "$icons/32x32/apps/$pkgname.png"
+  install -Dm644 src-tauri/icons/128x128.png "$icons/128x128/apps/$pkgname.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$icons/256x256/apps/$pkgname.png"
+}

@@ -1,0 +1,36 @@
+# Local Arch package for Project Task Runner.
+# Build and install from this directory:  makepkg -si
+# It builds from the project checkout two levels up, so cargo and npm caches are reused.
+
+pkgname=project-task-runner
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="Run and manage local package.json scripts with real-time terminal output"
+arch=('x86_64')
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3')
+# npm also needs to be on PATH. Add 'npm' here when building in a clean chroot.
+makedepends=('rust' 'nodejs')
+options=('!lto' '!debug')
+
+_root="$(realpath "$startdir/../..")"
+
+build() {
+  cd "$_root"
+  npm install --no-audit --no-fund
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  cd "$_root"
+  install -Dm755 src-tauri/target/release/project-task-runner \
+    "$pkgdir/usr/bin/project-task-runner"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 packaging/arch/project-task-runner.desktop \
+    "$pkgdir/usr/share/applications/project-task-runner.desktop"
+
+  local icons="$pkgdir/usr/share/icons/hicolor"
+  install -Dm644 src-tauri/icons/32x32.png "$icons/32x32/apps/project-task-runner.png"
+  install -Dm644 src-tauri/icons/128x128.png "$icons/128x128/apps/project-task-runner.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$icons/256x256/apps/project-task-runner.png"
+}

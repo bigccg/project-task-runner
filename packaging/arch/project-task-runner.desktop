@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Project Task Runner
+GenericName=Project Script Runner
+Comment=Run package.json scripts, git and shell commands in terminal tabs
+Exec=project-task-runner
+Icon=project-task-runner
+Terminal=false
+Categories=Development;
+StartupWMClass=project-task-runner
+StartupNotify=true
+Keywords=npm;pnpm;yarn;bun;git;task;script;runner;terminal;dev;
