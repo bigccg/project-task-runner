@@ -1,0 +1,22 @@
+pkgbase = project-task-runner
+	pkgdesc = Run package.json scripts, git and shell commands in terminal tabs with live output
+	pkgver = 0.2.0
+	pkgrel = 1
+	url = https://github.com/bigccg/project-task-runner
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cargo
+	makedepends = nodejs
+	makedepends = npm
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = hicolor-icon-theme
+	optdepends = git: git actions
+	optdepends = foot: terminal used by "Run in terminal" (or set $TERMINAL)
+	options = !lto
+	options = !debug
+	source = project-task-runner-0.2.0.tar.gz::https://github.com/bigccg/project-task-runner/archive/refs/tags/v0.2.0.tar.gz
+	sha256sums = 82c9f3f2f6641cb7c0b267ac1f234ef348223529f7f56e97a600837bd29a6366
+
+pkgname = project-task-runner
