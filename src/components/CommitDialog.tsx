@@ -23,6 +23,22 @@ interface CommitDialogProps {
   onClose: () => void;
 }
 
+/** `text` with every case-insensitive occurrence of `query` marked. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  if (!query) return text;
+  const haystack = text.toLowerCase();
+  const needle = query.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, from)) {
+    parts.push(text.slice(from, at));
+    parts.push(<mark key={at}>{text.slice(at, at + needle.length)}</mark>);
+    from = at + needle.length;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
+
 function statusLabel({ status }: GitChange): { letter: string; name: string } {
   if (status === "??" || status.startsWith("A")) return { letter: "A", name: "New" };
   if (status.includes("D")) return { letter: "D", name: "Deleted" };
@@ -46,6 +62,7 @@ export function CommitDialog({
   const messageRef = useRef<HTMLTextAreaElement | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [isIgnoring, setIsIgnoring] = useState(false);
+  const [search, setSearch] = useState("");
 
   // showModal gives the overlay, focus trapping and Esc for free.
   useEffect(() => {
@@ -62,6 +79,9 @@ export function CommitDialog({
   // Everything flagged that .gitignore can still affect.
   const recommended =
     changes?.files.filter((file) => file.warning && !file.tracked).map((file) => file.path) ?? [];
+  const query = search.trim();
+  const matches =
+    changes?.files.filter((file) => file.path.toLowerCase().includes(query.toLowerCase())) ?? [];
   const canCommit = message.trim().length > 0 && total > 0;
 
   function submit(push: boolean) {
@@ -137,7 +157,7 @@ export function CommitDialog({
 
           <textarea
             ref={messageRef}
-            className="commit-message"
+            className={`commit-message${showFiles ? " is-compact" : ""}`}
             value={message}
             onChange={(e) => onMessageChange(e.target.value)}
             placeholder="What did you change?"
@@ -189,8 +209,46 @@ export function CommitDialog({
                   No suspicious files found.
                 </p>
               )}
-              <ul className="boxed-list file-list scroll">
-                {changes.files.slice(0, MAX_ROWS).map((file) => {
+              <label className="entry file-search">
+                <Icon name="search" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter here must not submit the form and commit.
+                    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) e.preventDefault();
+                    // First Esc clears the search, the next one closes the popup.
+                    if (e.key === "Escape" && search) {
+                      e.preventDefault();
+                      setSearch("");
+                    }
+                  }}
+                  placeholder="Search files"
+                  aria-label="Search files"
+                />
+                {query && (
+                  <span className="dim search-count" role="status">
+                    {matches.length} of {changes.files.length}
+                  </span>
+                )}
+                {search && (
+                  <button
+                    type="button"
+                    className="btn btn-flat btn-icon"
+                    onClick={() => setSearch("")}
+                    aria-label="Clear search"
+                  >
+                    <Icon name="clear" />
+                  </button>
+                )}
+              </label>
+              {matches.length === 0 && <p className="dim no-match">No files match “{query}”.</p>}
+              <ul
+                className={`boxed-list file-list scroll${query ? " is-searching" : ""}`}
+                hidden={matches.length === 0}
+              >
+                {matches.slice(0, MAX_ROWS).map((file) => {
                   const { letter, name } = statusLabel(file);
                   return (
                     <li
@@ -202,7 +260,7 @@ export function CommitDialog({
                       </span>
                       <div className="row-text">
                         <span className="file-path mono selectable" title={file.path}>
-                          {file.path}
+                          <Highlight text={file.path} query={query} />
                         </span>
                         {file.warning && (
                           <span className="file-warning">
@@ -228,8 +286,8 @@ export function CommitDialog({
                   );
                 })}
               </ul>
-              {changes.files.length > MAX_ROWS && (
-                <p className="dim">…and {changes.files.length - MAX_ROWS} more</p>
+              {matches.length > MAX_ROWS && (
+                <p className="dim">…and {matches.length - MAX_ROWS} more</p>
               )}
             </>
           )}

@@ -4,7 +4,7 @@
 
 pkgname=project-task-runner
 pkgver=0.2.0
-pkgrel=4
+pkgrel=6
 pkgdesc="Run and manage local package.json scripts with real-time terminal output"
 arch=('x86_64')
 license=('MIT')

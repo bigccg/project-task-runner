@@ -921,6 +921,7 @@ button.row:focus-visible .row-play {
   gap: 12px;
   min-height: 0;
   padding: 20px;
+  overflow-y: auto;
 }
 
 .dialog-header {
@@ -1010,6 +1011,43 @@ button.row:focus-visible .row-play {
   overflow-y: auto;
 }
 
+/* With the file list open, give it the room. */
+.commit-message.is-compact {
+  min-height: 52px;
+  height: 52px;
+}
+
+.file-search {
+  flex: none;
+}
+
+.search-count {
+  flex: none;
+  font-size: 12px;
+}
+
+.no-match {
+  margin: 0;
+  font-size: 13px;
+}
+
+.file-list[hidden] {
+  display: none;
+}
+
+/* Show whole paths while searching, so the match is never cut off. */
+.file-list.is-searching .file-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.file-path mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warning-bg) 55%, transparent);
+  color: inherit;
+  font-weight: 700;
+}
+
 .file-row {
   display: flex;
   align-items: center;
@@ -1065,7 +1103,13 @@ button.row:focus-visible .row-play {
   font-size: 12.5px;
 }
 
+/* Stays in reach when a short window makes the popup scroll. */
 .dialog-actions {
+  position: sticky;
+  bottom: -20px;
+  margin-bottom: -20px;
+  padding-bottom: 20px;
+  background: var(--window-bg);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

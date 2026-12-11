@@ -28,6 +28,8 @@ const MAX_LOG_LINES = 5000;
 const RECENT_FOLDERS_KEY = "project-task-runner:recent-folders";
 const MAX_RECENT_FOLDERS = 6;
 const TOAST_MS = 1800;
+/** How often the changed-file list is re-read. */
+const GIT_POLL_MS = 2000;
 /** Output that means a command wanted input the tab cannot give it. */
 const NEEDS_INPUT =
   /terminal prompts disabled|could not read (Username|Password)|Host key verification failed|Please tell me who you are|Waiting for your editor/i;
@@ -166,15 +168,23 @@ export function App() {
     }
   }, []);
 
+  /** The last answer from git, so an unchanged poll re-renders nothing. */
+  const lastGitAnswer = useRef("");
+
   const refreshGitChanges = useCallback(async () => {
     const folder = folderPathRef.current;
     if (!folder) return;
+    let next: { folder: string; changes: GitChanges | null; error: string | null };
     try {
       const changes = await invoke<GitChanges>("git_changes", { folderPath: folder });
-      setGitState({ folder, changes, error: null });
+      next = { folder, changes, error: null };
     } catch (err) {
-      setGitState({ folder, changes: null, error: String(err) });
+      next = { folder, changes: null, error: String(err) };
     }
+    const answer = JSON.stringify(next);
+    if (answer === lastGitAnswer.current) return;
+    lastGitAnswer.current = answer;
+    setGitState(next);
   }, []);
 
   // Runs after every load of the folder, including the quiet one after a git command.
@@ -182,12 +192,33 @@ export function App() {
     if (projectData?.isGitRepo) void refreshGitChanges();
   }, [projectData, refreshGitChanges]);
 
-  // Files are usually edited in another window.
+  // Files are usually edited in another window, often with this one still in view.
   useEffect(() => {
     const onFocus = () => void refreshGitChanges();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshGitChanges]);
+
+  useEffect(() => {
+    if (!projectData?.isGitRepo) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    // A chain, not an interval: slow repositories never stack up requests,
+    // and wait at least ten times as long as git took to answer.
+    const schedule = (delay: number) => {
+      timer = window.setTimeout(async () => {
+        const started = performance.now();
+        if (document.visibilityState === "visible") await refreshGitChanges();
+        const took = performance.now() - started;
+        if (!cancelled) schedule(Math.max(GIT_POLL_MS, took * 10));
+      }, delay);
+    };
+    schedule(GIT_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [projectData?.isGitRepo, folderPath, refreshGitChanges]);
 
   useEffect(() => {
     let active = true;
@@ -480,6 +511,8 @@ export function App() {
 
   const openCommitDialog = useCallback(() => {
     setIsCommitOpen(true);
+    // Drop an error left over from the last time the popup was open.
+    setGitState((prev) => (prev?.changes ? { ...prev, error: null } : prev));
     void refreshGitChanges();
   }, [refreshGitChanges]);
 
@@ -519,6 +552,7 @@ export function App() {
       } catch (err) {
         // .gitignore may have been written before the failure, so reload first.
         await refreshGitChanges();
+        // Polls with the same result leave this message on screen.
         setGitState((prev) => prev && { ...prev, error: String(err) });
       }
     },
