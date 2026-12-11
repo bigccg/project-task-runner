@@ -56,11 +56,21 @@ export interface TerminalTab {
   runStatus: RunStatus;
 }
 
-/** A command placed into a tab's input for the user to finish (e.g. a commit message). */
-export interface DraftRequest {
-  tabId: string;
-  text: string;
-  /** Where the caret goes, counted back from the end of `text`. */
-  caretFromEnd: number;
-  nonce: number;
+/** One row of the commit popup's file list. */
+export interface GitChange {
+  /** Relative to the repository root; ends in `/` when a whole folder is one row. */
+  path: string;
+  /** Two-letter git porcelain status. */
+  status: string;
+  /** Already committed, so `.gitignore` has no effect on it. */
+  tracked: boolean;
+  /** Why this probably should not be committed. */
+  warning: string | null;
+  count: number;
+}
+
+export interface GitChanges {
+  total: number;
+  /** Warned rows come first. */
+  files: GitChange[];
 }

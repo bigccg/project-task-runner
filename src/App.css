@@ -858,6 +858,347 @@ button.row:focus-visible .row-play {
   margin-top: 6px;
 }
 
+.count-badge {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.25);
+  font-size: 12px;
+  line-height: 20px;
+  animation: badge-in 200ms var(--ease-out);
+}
+
+@keyframes badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+
+/* ---------- Commit dialog (AdwDialog) ---------- */
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 15px;
+  background: var(--window-bg);
+  color: var(--window-fg);
+  box-shadow:
+    0 0 0 1px var(--card-shade),
+    0 16px 48px rgb(0 0 6 / 0.35);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: dialog-in 200ms var(--ease-out);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 6 / 0.45);
+  animation: fade-in 200ms ease;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 20px;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dialog-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.dialog-header p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.commit-message {
+  flex: none;
+  min-height: 76px;
+  max-height: 30vh;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 0;
+  border-radius: 9px;
+  background: var(--entry-bg);
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+
+.commit-message:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.ignore-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-warning:not(:disabled) {
+  background: color-mix(in srgb, var(--warning-bg) 22%, transparent);
+  color: var(--warning);
+}
+
+.btn-warning:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning-bg) 32%, transparent);
+}
+
+.warn-badge {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning-bg) 22%, transparent);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.dialog-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.all-clear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--success);
+  font-size: 13px;
+}
+
+/* The only part that shrinks and scrolls, so the buttons stay on screen. */
+.file-list {
+  flex: 0 1 auto;
+  min-height: 56px;
+  max-height: 280px;
+  margin: 0;
+  overflow-y: auto;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 5px 8px 5px 12px;
+}
+
+.file-row.is-warned {
+  background: color-mix(in srgb, var(--warning-bg) 10%, transparent);
+}
+
+.file-status {
+  flex: none;
+  width: 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.file-status.is-A {
+  color: var(--success);
+}
+
+.file-status.is-M,
+.file-status.is-R {
+  color: var(--accent);
+}
+
+.file-status.is-D {
+  color: var(--error);
+}
+
+.file-path {
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warning);
+  font-size: 11.5px;
+}
+
+.btn-small {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog-hint {
+  margin-right: auto;
+  font-size: 12px;
+}
+
+/* ---------- Commit progress and result ---------- */
+.progress-view h2,
+.result-view h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.progress {
+  flex: none;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--entry-bg);
+}
+
+.progress-fill {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--accent-bg);
+  transform-origin: left;
+  transition: transform 450ms var(--ease-out);
+}
+
+/* A moving sheen shows work is happening while the number holds still. */
+.progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+  animation: sheen 1.2s linear infinite;
+}
+
+@keyframes sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.progress-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.progress-percent {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.result-view {
+  align-items: center;
+  text-align: center;
+  animation: fade-in 200ms ease;
+}
+
+.result-icon {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: badge-in 300ms var(--ease-out);
+}
+
+.result-icon.is-success {
+  stroke: var(--success-bg);
+}
+
+.result-icon.is-failed {
+  stroke: var(--destructive-bg);
+}
+
+/* The ring draws first, then the mark inside it. */
+.result-icon * {
+  stroke-dasharray: 1;
+  animation: draw 400ms var(--ease-out) both;
+}
+
+.result-icon path {
+  animation-delay: 250ms;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  1% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.result-body {
+  margin: -4px 0 0;
+  color: var(--dim-fg);
+}
+
+.result-details {
+  align-self: stretch;
+  max-height: 160px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 9px;
+  background: var(--entry-bg);
+  font-size: 12px;
+  text-align: left;
+  white-space: pre-wrap;
+}
+
 /* ---------- Context menu (GtkPopoverMenu) ---------- */
 .context-menu {
   position: fixed;

@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
+
+mod git;
 
 #[derive(Debug, Clone)]
 struct ActiveProcess {
@@ -123,11 +125,38 @@ fn emit_terminal_log(app: &AppHandle, tab_id: &str, stream: &str, line: impl Int
     );
 }
 
+/// Like `read_until(b'\n')`, but can also end a segment at `\r`, which is how
+/// git redraws its progress line.
+fn read_segment<R: BufRead>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+    split_cr: bool,
+) -> std::io::Result<usize> {
+    let mut total = 0;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(total);
+        }
+        let end = available
+            .iter()
+            .position(|&b| b == b'\n' || (split_cr && b == b'\r'));
+        let used = end.map_or(available.len(), |index| index + 1);
+        buffer.extend_from_slice(&available[..used]);
+        reader.consume(used);
+        total += used;
+        if end.is_some() {
+            return Ok(total);
+        }
+    }
+}
+
 fn spawn_stream_reader<R: Read + Send + 'static>(
     app: AppHandle,
     tab_id: String,
     reader: R,
     stream_name: &'static str,
+    split_cr: bool,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut buf_reader = BufReader::new(reader);
@@ -135,13 +164,16 @@ fn spawn_stream_reader<R: Read + Send + 'static>(
 
         loop {
             buffer.clear();
-            match buf_reader.read_until(b'\n', &mut buffer) {
+            match read_segment(&mut buf_reader, &mut buffer, split_cr) {
                 Ok(0) => break,
                 Ok(_) => {
                     let line = String::from_utf8_lossy(&buffer)
                         .trim_end_matches(&['\r', '\n'][..])
                         .to_string();
-                    emit_terminal_log(&app, &tab_id, stream_name, line);
+                    // The `\n` of a `\r\n` pair would otherwise add a blank line.
+                    if !(split_cr && line.is_empty()) {
+                        emit_terminal_log(&app, &tab_id, stream_name, line);
+                    }
                 }
                 Err(err) => {
                     emit_terminal_log(
@@ -364,15 +396,66 @@ fn read_package_scripts(folder_path: String) -> Result<PackageScriptsResponse, S
     })
 }
 
-/// Spawns `command` inside `folder_path` for terminal tab `tab_id`, streams
-/// `stdout`/`stderr` line-by-line over the `terminal-log` event, and tracks the
-/// PID per tab in `AppState`, so different tabs can run commands at once.
+/// The commit message arrives on stdin (`-F -`), so no shell ever parses it.
+fn commit_command(push: bool) -> &'static str {
+    if push {
+        "git add -A && git commit -F - && git push --progress"
+    } else {
+        "git add -A && git commit -F -"
+    }
+}
+
+/// Runs a command typed or clicked by the user in terminal tab `tab_id`.
 #[tauri::command]
 async fn run_command(
     app: tauri::AppHandle,
     tab_id: String,
     folder_path: String,
     command: String,
+) -> Result<(), String> {
+    spawn_tracked(app, tab_id, folder_path, command, None).await
+}
+
+/// Stages everything, commits with `message`, and pushes if asked.
+#[tauri::command]
+async fn git_commit(
+    app: tauri::AppHandle,
+    tab_id: String,
+    folder_path: String,
+    message: String,
+    push: bool,
+) -> Result<(), String> {
+    if message.trim().is_empty() {
+        return Err("Commit message cannot be empty".to_string());
+    }
+    let command = commit_command(push).to_string();
+    spawn_tracked(app, tab_id, folder_path, command, Some(message)).await
+}
+
+#[tauri::command]
+async fn git_changes(folder_path: String) -> Result<git::GitChanges, String> {
+    tauri::async_runtime::spawn_blocking(move || git::changes(Path::new(&folder_path)))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_ignore(folder_path: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || git::ignore(Path::new(&folder_path), &path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+/// Spawns `command` inside `folder_path` for terminal tab `tab_id`, streams
+/// `stdout`/`stderr` line-by-line over the `terminal-log` event, and tracks the
+/// PID per tab in `AppState`, so different tabs can run commands at once.
+/// `input`, if any, is written to the process's stdin.
+async fn spawn_tracked(
+    app: tauri::AppHandle,
+    tab_id: String,
+    folder_path: String,
+    command: String,
+    input: Option<String>,
 ) -> Result<(), String> {
     let working_dir = PathBuf::from(&folder_path);
     if !working_dir.is_dir() {
@@ -383,6 +466,9 @@ async fn run_command(
     if trimmed_command.is_empty() {
         return Err("Command cannot be empty".to_string());
     }
+
+    // Only commits send input, and only their output drives a progress bar.
+    let follow_progress = input.is_some();
 
     let (mut child, run_id, pid, stopped) = {
         let state = app.state::<AppState>();
@@ -399,9 +485,20 @@ async fn run_command(
         }
 
         let mut cmd = build_shell_command(&working_dir, &trimmed_command);
-        let child = cmd
+        if follow_progress {
+            cmd.stdin(Stdio::piped());
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to execute '{trimmed_command}': {e}"))?;
+
+        if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+            // A thread, so a process that never reads cannot block us. A write
+            // error means it exited early, which its own output explains.
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(text.as_bytes());
+            });
+        }
 
         let pid = child.id();
         let run_id = state.next_run_id.fetch_add(1, Ordering::Relaxed);
@@ -429,12 +526,12 @@ async fn run_command(
     let stdout_handle = child
         .stdout
         .take()
-        .map(|stdout| spawn_stream_reader(app.clone(), tab_id.clone(), stdout, "stdout"));
+        .map(|stdout| spawn_stream_reader(app.clone(), tab_id.clone(), stdout, "stdout", follow_progress));
 
     let stderr_handle = child
         .stderr
         .take()
-        .map(|stderr| spawn_stream_reader(app.clone(), tab_id.clone(), stderr, "stderr"));
+        .map(|stderr| spawn_stream_reader(app.clone(), tab_id.clone(), stderr, "stderr", follow_progress));
 
     let app_for_wait = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -730,7 +827,10 @@ pub fn run() {
             read_package_scripts,
             run_command,
             stop_command,
-            open_in_terminal
+            open_in_terminal,
+            git_commit,
+            git_changes,
+            git_ignore
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -891,6 +991,59 @@ mod tests {
             .expect("run terminal script");
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("it's quoted"), "{stdout}");
+    }
+
+    #[test]
+    fn commit_message_reaches_git_verbatim() {
+        let dir = TempDirGuard::new("commit");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&dir.path)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        fs::write(dir.path.join("a.txt"), "a").unwrap();
+
+        let message = "fix \"quotes\" & 'single' $(echo no) %PATH% && exit 1\n\nบรรทัดสอง";
+        let mut child = build_shell_command(&dir.path, commit_command(false))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(message.as_bytes())
+            .unwrap();
+        assert!(child.wait_with_output().unwrap().status.success());
+
+        assert_eq!(git(&["log", "-1", "--format=%B"]).trim_end(), message);
+    }
+
+    #[test]
+    fn progress_updates_split_on_carriage_return() {
+        let output: &[u8] = b"Writing:  50%\rWriting: 100%, done.\r\nTo origin\nlast";
+        let mut reader = BufReader::with_capacity(4, output);
+        let mut buffer = Vec::new();
+        let mut segments = Vec::new();
+        loop {
+            buffer.clear();
+            if read_segment(&mut reader, &mut buffer, true).unwrap() == 0 {
+                break;
+            }
+            segments.push(String::from_utf8_lossy(&buffer).into_owned());
+        }
+        assert_eq!(
+            segments,
+            ["Writing:  50%\r", "Writing: 100%, done.\r", "\n", "To origin\n", "last"]
+        );
     }
 
     #[test]

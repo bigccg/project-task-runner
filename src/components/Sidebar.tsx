@@ -16,8 +16,10 @@ interface SidebarProps {
   onRefreshProject: () => void;
   onChangePackageManager: (pm: PackageManager) => void;
   onRunCommand: (command: string) => void;
-  /** Prefill a command for the user to finish; the caret lands `caretFromEnd` before the end. */
-  onDraftCommand: (text: string, caretFromEnd?: number) => void;
+  /** Files `git add -A` would commit; null while unknown. */
+  changeCount: number | null;
+  /** Opens the commit popup. */
+  onCommit: () => void;
   /** Runs a command in the user's own terminal window; no command opens a shell. */
   onOpenInTerminal: (command?: string) => void;
   onToast: (message: string) => void;
@@ -36,8 +38,6 @@ const GIT_ACTIONS: { label: string; command: string; icon: IconName }[] = [
   { label: "Pull", command: "git pull", icon: "download" },
   { label: "Push", command: "git push", icon: "upload" },
 ];
-
-const COMMIT_DRAFT = 'git add -A && git commit -m ""';
 
 /** How long rows keep their entrance animation after a project loads. */
 const ENTER_WINDOW_MS = 600;
@@ -59,7 +59,8 @@ export function Sidebar({
   onRefreshProject,
   onChangePackageManager,
   onRunCommand,
-  onDraftCommand,
+  changeCount,
+  onCommit,
   onOpenInTerminal,
   onToast,
 }: SidebarProps) {
@@ -264,11 +265,16 @@ export function Sidebar({
                     <button
                       type="button"
                       className="btn btn-suggested git-commit"
-                      onClick={() => onDraftCommand(COMMIT_DRAFT, 1)}
-                      title="Stage everything and type a commit message"
+                      onClick={onCommit}
+                      title="Stage everything and commit"
                     >
                       <Icon name="check" />
-                      Commit all…
+                      Commit all
+                      {!!changeCount && (
+                        <span key={changeCount} className="count-badge">
+                          {changeCount}
+                        </span>
+                      )}
                     </button>
                   </>
                 ) : (

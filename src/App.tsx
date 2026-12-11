@@ -5,9 +5,17 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Sidebar } from "./components/Sidebar";
 import { TabBar } from "./components/TabBar";
 import { TerminalPanel } from "./components/TerminalPanel";
+import { CommitDialog } from "./components/CommitDialog";
+import {
+  addCommitOutput,
+  finishCommitRun,
+  isProgressRedraw,
+  startCommitRun,
+  type CommitRun,
+} from "./commitProgress";
 import type {
   CommandFinishedPayload,
-  DraftRequest,
+  GitChanges,
   LogEntry,
   PackageManager,
   PackageScriptsResponse,
@@ -68,7 +76,20 @@ export function App() {
   const tabCounter = useRef(1);
   const [tabs, setTabs] = useState<TerminalTab[]>(() => [makeTab("tab-1", "Terminal 1")]);
   const [activeTabId, setActiveTabId] = useState("tab-1");
-  const [draft, setDraft] = useState<DraftRequest | null>(null);
+
+  // Kept with the folder it describes, so switching folders never shows stale data.
+  const [gitState, setGitState] = useState<{
+    folder: string;
+    changes: GitChanges | null;
+    error: string | null;
+  } | null>(null);
+  const [isCommitOpen, setIsCommitOpen] = useState(false);
+  /** The commit whose progress or result the popup is showing. */
+  const [commitRun, setCommitRun] = useState<CommitRun | null>(null);
+  /** Unfinished commit messages per folder; dropped once the commit succeeds. */
+  const [commitMessages, setCommitMessages] = useState<Record<string, string>>({});
+  /** Tabs running a commit, with the message it used. */
+  const pendingCommits = useRef(new Map<string, { folder: string; message: string }>());
 
   // Mirrors of state for event handlers that must not re-subscribe on every change.
   const tabsRef = useRef(tabs);
@@ -145,6 +166,29 @@ export function App() {
     }
   }, []);
 
+  const refreshGitChanges = useCallback(async () => {
+    const folder = folderPathRef.current;
+    if (!folder) return;
+    try {
+      const changes = await invoke<GitChanges>("git_changes", { folderPath: folder });
+      setGitState({ folder, changes, error: null });
+    } catch (err) {
+      setGitState({ folder, changes: null, error: String(err) });
+    }
+  }, []);
+
+  // Runs after every load of the folder, including the quiet one after a git command.
+  useEffect(() => {
+    if (projectData?.isGitRepo) void refreshGitChanges();
+  }, [projectData, refreshGitChanges]);
+
+  // Files are usually edited in another window.
+  useEffect(() => {
+    const onFocus = () => void refreshGitChanges();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshGitChanges]);
+
   useEffect(() => {
     let active = true;
     const unlisteners: UnlistenFn[] = [];
@@ -153,7 +197,12 @@ export function App() {
       const unlistenLog = await listen<TerminalLogPayload>("terminal-log", (event) => {
         if (!active) return;
         const { tabId, stream, line } = event.payload;
-        appendLog(tabId, stream, line);
+        const isCommit = pendingCommits.current.has(tabId);
+        if (isCommit && stream !== "system") {
+          setCommitRun((prev) => (prev?.tabId === tabId ? addCommitOutput(prev, line) : prev));
+        }
+        // Hundreds of percentage updates would bury the output.
+        if (!(isCommit && isProgressRedraw(line))) appendLog(tabId, stream, line);
         if (NEEDS_INPUT.test(line) && !hintedTabs.current.has(tabId)) {
           hintedTabs.current.add(tabId);
           appendLog(
@@ -190,7 +239,25 @@ export function App() {
           }),
         );
 
+        const commit = pendingCommits.current.get(tabId);
+        pendingCommits.current.delete(tabId);
+        if (commit) {
+          setCommitRun((prev) =>
+            prev?.tabId === tabId ? finishCommitRun(prev, success, stopped) : prev,
+          );
+          // Bring the result back if the popup was sent to the background.
+          if (commit.folder === folderPathRef.current) setIsCommitOpen(true);
+        }
+        if (commit && success) {
+          setCommitMessages((prev) => {
+            if (prev[commit.folder] !== commit.message) return prev;
+            const { [commit.folder]: _done, ...rest } = prev;
+            return rest;
+          });
+        }
+
         if (/^\s*git\b/.test(finishedCommand)) void refreshProjectInfo();
+        else void refreshGitChanges();
       });
       if (!active) {
         unlistenFinished();
@@ -207,7 +274,7 @@ export function App() {
         unlisten();
       }
     };
-  }, [appendLog, refreshProjectInfo]);
+  }, [appendLog, refreshProjectInfo, refreshGitChanges]);
 
   const loadFolder = useCallback(async (selectedPath: string) => {
     setIsLoadingProject(true);
@@ -339,10 +406,9 @@ export function App() {
     setTabs((prev) => prev.map((tab) => (tab.id === tabId ? { ...tab, logs: [] } : tab)));
   }, []);
 
-  const runInTab = useCallback(
-    async (tabId: string, command: string) => {
-      if (!folderPath) return;
-
+  /** Marks the tab as running `command`, then asks the backend to start it. */
+  const startInTab = useCallback(
+    async (tabId: string, command: string, start: () => Promise<unknown>) => {
       setErrorBanner(null);
       hintedTabs.current.delete(tabId);
       setTabs((prev) =>
@@ -358,8 +424,14 @@ export function App() {
       );
 
       try {
-        await invoke("run_command", { tabId, folderPath, command });
+        await start();
       } catch (err) {
+        pendingCommits.current.delete(tabId);
+        setCommitRun((prev) =>
+          prev?.tabId === tabId
+            ? finishCommitRun({ ...prev, output: [String(err)] }, false, false)
+            : prev,
+        );
         setTabs((prev) =>
           prev.map((tab) => (tab.id === tabId ? { ...tab, runStatus: { state: "idle" } } : tab)),
         );
@@ -367,7 +439,17 @@ export function App() {
         appendLog(tabId, "stderr", `[Error] ${String(err)}`);
       }
     },
-    [folderPath, appendLog],
+    [appendLog],
+  );
+
+  const runInTab = useCallback(
+    async (tabId: string, command: string) => {
+      if (!folderPath) return;
+      await startInTab(tabId, command, () =>
+        invoke("run_command", { tabId, folderPath, command }),
+      );
+    },
+    [folderPath, startInTab],
   );
 
   /** Sidebar actions: run in the active tab, or a new one if it is busy. */
@@ -396,20 +478,59 @@ export function App() {
     [folderPath],
   );
 
-  /** Puts a command in a tab's input for the user to complete, e.g. a commit message. */
-  const handleDraftCommand = useCallback(
-    (text: string, caretFromEnd = 0) => {
+  const openCommitDialog = useCallback(() => {
+    setIsCommitOpen(true);
+    void refreshGitChanges();
+  }, [refreshGitChanges]);
+
+  const handleCommit = useCallback(
+    (push: boolean) => {
+      if (!folderPath) return;
+      const message = commitMessages[folderPath] ?? "";
       const tabId = tabForNewWork();
       setActiveTabId(tabId);
-      setDraft({ tabId, text, caretFromEnd, nonce: Date.now() });
+      setCommitRun(startCommitRun(tabId, folderPath, push));
+      pendingCommits.current.set(tabId, { folder: folderPath, message });
+      void startInTab(tabId, push ? "git commit & push" : "git commit", () =>
+        invoke("git_commit", { tabId, folderPath, message, push }),
+      );
     },
-    [tabForNewWork],
+    [folderPath, commitMessages, tabForNewWork, startInTab],
+  );
+
+  const closeCommitDialog = useCallback(() => {
+    setIsCommitOpen(false);
+    // A finished result is dismissed for good; a running one can be reopened.
+    setCommitRun((prev) => (prev?.phase === "running" ? prev : null));
+  }, []);
+
+  const handleIgnore = useCallback(
+    async (paths: string[]) => {
+      if (!folderPath) return;
+      try {
+        // One at a time: each call rewrites .gitignore.
+        for (const path of paths) {
+          await invoke("git_ignore", { folderPath, path });
+        }
+        showToastRef.current(
+          paths.length === 1 ? "Added to .gitignore" : `Added ${paths.length} entries to .gitignore`,
+        );
+        await refreshGitChanges();
+      } catch (err) {
+        // .gitignore may have been written before the failure, so reload first.
+        await refreshGitChanges();
+        setGitState((prev) => prev && { ...prev, error: String(err) });
+      }
+    },
+    [folderPath, refreshGitChanges],
   );
 
   // Ctrl+T new · Ctrl+W close · Ctrl+Tab / Ctrl+PgUp/PgDn cycle · Ctrl+1…9 jump.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      // Tab shortcuts must not act behind an open popup.
+      if (document.querySelector("dialog[open]")) return;
       const list = tabsRef.current;
       const index = list.findIndex((tab) => tab.id === activeTabIdRef.current);
       const key = e.key.toLowerCase();
@@ -449,6 +570,8 @@ export function App() {
     tab.runStatus.state === "running" ? [tab.runStatus.command] : [],
   );
 
+  const git = gitState && gitState.folder === folderPath ? gitState : null;
+
   const tabBar = (
     <TabBar
       tabs={tabs}
@@ -474,7 +597,8 @@ export function App() {
         onRefreshProject={() => void handleRefreshProject()}
         onChangePackageManager={setPackageManager}
         onRunCommand={handleRunCommand}
-        onDraftCommand={handleDraftCommand}
+        changeCount={git?.changes?.total ?? null}
+        onCommit={openCommitDialog}
         onOpenInTerminal={(cmd) => void handleOpenInTerminal(cmd)}
         onToast={showToast}
       />
@@ -491,7 +615,6 @@ export function App() {
             logs={tab.logs}
             runStatus={tab.runStatus}
             errorBanner={isActive ? errorBanner : null}
-            draft={draft && draft.tabId === tab.id ? draft : null}
             onRunCustomCommand={(cmd) => void runInTab(tab.id, cmd)}
             onStopCommand={() => void stopTab(tab.id)}
             onClearLogs={() => clearTabLogs(tab.id)}
@@ -501,6 +624,23 @@ export function App() {
           />
         );
       })}
+
+      {isCommitOpen && folderPath && (
+        <CommitDialog
+          branch={projectData?.gitBranch ?? null}
+          changes={git?.changes ?? null}
+          error={git?.error ?? null}
+          message={commitMessages[folderPath] ?? ""}
+          onMessageChange={(message) =>
+            setCommitMessages((prev) => ({ ...prev, [folderPath]: message }))
+          }
+          onIgnore={handleIgnore}
+          run={commitRun?.folder === folderPath ? commitRun : null}
+          onStop={() => commitRun && void stopTab(commitRun.tabId)}
+          onCommit={handleCommit}
+          onClose={closeCommitDialog}
+        />
+      )}
 
       <div
         className={`toast${toast.visible ? " is-visible" : ""}`}

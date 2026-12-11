@@ -12,7 +12,8 @@ Built with [Tauri 2](https://tauri.app), React and Rust. Runs on **Linux** and *
   Clicking a script while the current tab is busy opens a new tab for it.
 - **Scripts** — reads `package.json`, detects npm / pnpm / yarn / bun from the lockfile.
   Folders without a `package.json` work too.
-- **Git** — Status, Diff, Log, Fetch, Pull, Push and *Commit all…* buttons, with the current branch shown.
+- **Git** — Status, Diff, Log, Fetch, Pull and Push buttons, with the current branch shown.
+- **Commit all** — a popup for the message, with *Commit* and *Commit & Push*. *Check .gitignore* lists what is about to be committed, flags secrets, dependency folders, logs and large files, and adds them to `.gitignore` in one click.
 - **Run in terminal** — commands that ask for input (passwords, editors) can be sent to a real
   terminal window: right-click a button, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> in the command line.
 - **Stop** kills the whole process tree, including servers started by `npm run …`.

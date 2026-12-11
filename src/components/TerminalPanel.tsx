@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { DraftRequest, LogEntry, RunStatus, StreamFilter } from "../types";
+import type { LogEntry, RunStatus, StreamFilter } from "../types";
 import { Icon } from "./Icon";
 import { ToggleGroup } from "./ToggleGroup";
 
@@ -9,7 +9,6 @@ interface TerminalPanelProps {
   isActive: boolean;
   /** Tab strip, rendered under the header of the visible panel only. */
   tabBar: React.ReactNode;
-  draft: DraftRequest | null;
   folderPath: string | null;
   logs: LogEntry[];
   runStatus: RunStatus;
@@ -125,7 +124,6 @@ export function TerminalPanel({
   hidden,
   isActive,
   tabBar,
-  draft,
   folderPath,
   logs,
   runStatus,
@@ -150,21 +148,6 @@ export function TerminalPanel({
   const animateAfterId = lastRenderedIdRef.current;
 
   const isRunning = runStatus.state === "running";
-
-  // A sidebar action (e.g. "Commit all…") asked this tab to prefill its input.
-  useEffect(() => {
-    if (!draft) return;
-    setCustomCmd(draft.text);
-    setHistoryIndex(-1);
-    const id = window.requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input) return;
-      input.focus();
-      const caret = Math.max(0, draft.text.length - draft.caretFromEnd);
-      input.setSelectionRange(caret, caret);
-    });
-    return () => window.cancelAnimationFrame(id);
-  }, [draft]);
 
   // Switching to a tab, or a command ending, puts the cursor back in the command line.
   useEffect(() => {
